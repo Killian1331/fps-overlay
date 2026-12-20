@@ -10,7 +10,7 @@ IGNORE = {"explorer.exe", "dwm.exe", "chrome.exe", "msedge.exe", "firefox.exe", 
           "code.exe", "taskmgr.exe", "vlc.exe", "python.exe", "pythonw.exe", "fps-overlay.exe",
           "applicationframehost.exe", "searchhost.exe", "shellexperiencehost.exe"}
 DEFAULTS = dict(fps=True, gpu_use=True, gpu_temp=True, cpu_use=True, cpu_temp=False, ram=True,
-                only_games=True, preview=False, corner="Oben links", x=16, y=16, scale=100, alpha=82)
+                only_games=True, preview=False, corner="Oben links", x=16, y=16, scale=100, alpha=82, games="")
 SETTINGS = os.path.join(os.environ.get("APPDATA", "."), "FPS-Overlay", "settings.json")
 
 frames = collections.deque()  # (Zeit, Prozessname) pro Frame der letzten Sekunde
@@ -180,8 +180,20 @@ def main():
     ttk.Label(root, text="Anzeige", font=("Segoe UI", 10, "bold")).grid(row=13, column=0, columnspan=2, sticky="w", padx=12, pady=(12, 3))
     ttk.Checkbutton(root, text="Nur in Spielen anzeigen", variable=v["only_games"]).grid(row=14, column=0, columnspan=2, sticky="w", **pad)
     ttk.Checkbutton(root, text="Vorschau (immer anzeigen, zum Einstellen)", variable=v["preview"]).grid(row=15, column=0, columnspan=2, sticky="w", **pad)
+    ttk.Label(root, text="Nur diese Spiele (z.B. 7DaysToDie.exe, mit Komma; leer = alle)").grid(row=16, column=0, columnspan=2, sticky="w", padx=12, pady=(8, 0))
+    ttk.Entry(root, textvariable=v["games"], width=38).grid(row=17, column=0, columnspan=2, sticky="w", **pad)
+
+    def add_game():  # laufendes Spiel = Programm mit den meisten Bildern der letzten Sekunde
+        c = collections.Counter(n for _, n in list(frames) if n not in IGNORE)
+        if c:
+            g = c.most_common(1)[0][0]
+            cur = [x.strip() for x in v["games"].get().split(",") if x.strip()]
+            if g not in [x.lower() for x in cur]:
+                v["games"].set(", ".join(cur + [g]))
+
+    ttk.Button(root, text="Laufendes Spiel hinzufügen", command=add_game).grid(row=18, column=0, columnspan=2, sticky="w", **pad)
     ttk.Label(root, text="Fenster schließen beendet das Overlay.\nMinimieren lässt es im Hintergrund laufen.",
-              foreground="#666").grid(row=16, column=0, columnspan=2, sticky="w", padx=12, pady=(10, 12))
+              foreground="#666").grid(row=19, column=0, columnspan=2, sticky="w", padx=12, pady=(10, 12))
 
     # --- Overlay-Fenster (Glas-Karte, Mausklicks gehen durch) ---
     ov = tk.Toplevel(root)
@@ -210,11 +222,12 @@ def main():
         now, game = time.time(), foreground_app()
         while frames and now - frames[0][0] > 1:
             frames.popleft()
-        cnt = collections.Counter(n for _, n in list(frames) if n not in IGNORE)
+        allowed = [g.strip().lower() for g in str(cfg["games"]).split(",") if g.strip()]
+        cnt = collections.Counter(n for _, n in list(frames) if n not in IGNORE and (not allowed or n in allowed))
         if not cnt[game] and cnt:  # Spiel laeuft weiter, auch wenn z.B. Discord vorne ist
             game = cnt.most_common(1)[0][0]
         fps = sum(1 for _, n in list(frames) if n == game)
-        in_game = fps > 0 and game not in IGNORE
+        in_game = fps > 0 and game not in IGNORE and (not allowed or game in allowed)
         if not (cfg["preview"] or in_game or not cfg["only_games"]):
             ov.withdraw()
             root.after(1000, tick)
