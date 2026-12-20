@@ -210,6 +210,9 @@ def main():
         now, game = time.time(), foreground_app()
         while frames and now - frames[0][0] > 1:
             frames.popleft()
+        cnt = collections.Counter(n for _, n in list(frames) if n not in IGNORE)
+        if not cnt[game] and cnt:  # Spiel laeuft weiter, auch wenn z.B. Discord vorne ist
+            game = cnt.most_common(1)[0][0]
         fps = sum(1 for _, n in list(frames) if n == game)
         in_game = fps > 0 and game not in IGNORE
         if not (cfg["preview"] or in_game or not cfg["only_games"]):
