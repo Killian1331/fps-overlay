@@ -1,7 +1,6 @@
 """FPS-Overlay: Einstellungs-App + Overlay, das nur in Spielen erscheint. Kein Hook, geht auch mit Anti-Cheat.
 Braucht PresentMon.exe (liegt in der .exe oder neben dem Skript). Einstellungen: %APPDATA%\\FPS-Overlay\\settings.json"""
 import collections, ctypes, json, os, subprocess, sys, threading, time
-import psutil
 
 NOWIN = 0x08000000  # kein Konsolenfenster fuer Unterprozesse
 CORNERS = ["Oben links", "Oben rechts", "Unten links", "Unten rechts"]
@@ -37,14 +36,54 @@ def fps_reader():
             frames.append((time.time(), name.lower()))
 
 
+k32 = ctypes.windll.kernel32
+k32.OpenProcess.restype = ctypes.c_void_p
+k32.OpenProcess.argtypes = [ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
+k32.CloseHandle.argtypes = [ctypes.c_void_p]
+k32.QueryFullProcessImageNameW.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_ulong)]
+
+
 def foreground_app():
+    """Programmname des Fensters im Vordergrund, klein geschrieben; '' wenn nicht lesbar."""
     u = ctypes.windll.user32
     pid = ctypes.c_ulong()
     u.GetWindowThreadProcessId(u.GetForegroundWindow(), ctypes.byref(pid))
-    try:
-        return psutil.Process(pid.value).name().lower()
-    except Exception:
+    h = k32.OpenProcess(0x1000, 0, pid.value)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
         return ""
+    buf, n = ctypes.create_unicode_buffer(520), ctypes.c_ulong(520)
+    ok = k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n))
+    k32.CloseHandle(h)
+    return os.path.basename(buf.value).lower() if ok else ""
+
+
+class MemStatus(ctypes.Structure):
+    _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong), ("total", ctypes.c_ulonglong),
+                ("avail", ctypes.c_ulonglong), ("pf_total", ctypes.c_ulonglong), ("pf_avail", ctypes.c_ulonglong),
+                ("virt_total", ctypes.c_ulonglong), ("virt_avail", ctypes.c_ulonglong), ("ext", ctypes.c_ulonglong)]
+
+
+def ram_gb():
+    m = MemStatus()
+    m.length = ctypes.sizeof(m)
+    k32.GlobalMemoryStatusEx(ctypes.byref(m))
+    return (m.total - m.avail) / 2**30
+
+
+last_cpu = None  # (idle, kernel, user) vom letzten Aufruf
+
+
+def cpu_percent():
+    """CPU-Auslastung seit dem letzten Aufruf in Prozent."""
+    global last_cpu
+    t = [ctypes.c_ulonglong() for _ in range(3)]
+    k32.GetSystemTimes(*[ctypes.byref(x) for x in t])
+    cur = [x.value for x in t]
+    old, last_cpu = last_cpu, cur
+    if not old:
+        return 0.0
+    total = (cur[1] - old[1]) + (cur[2] - old[2])  # kernel enthaelt die Leerlaufzeit
+    return 100 * (1 - (cur[0] - old[0]) / total) if total else 0.0
 
 
 def gpu():
@@ -185,8 +224,8 @@ def main():
         rows = {
             "FPS": str(fps) if cfg["fps"] else "",
             "GPU": " · ".join(t for t, on in ((gu, cfg["gpu_use"]), (gt, cfg["gpu_temp"])) if on),
-            "CPU": " · ".join(t for t, on in ((f"{psutil.cpu_percent():.0f}%", cfg["cpu_use"]), (cpu_temp, cfg["cpu_temp"])) if on),
-            "RAM": f"{psutil.virtual_memory().used / 2**30:.1f} GB" if cfg["ram"] else "",
+            "CPU": " · ".join(t for t, on in ((f"{cpu_percent():.0f}%", cfg["cpu_use"]), (cpu_temp, cfg["cpu_temp"])) if on),
+            "RAM": f"{ram_gb():.1f} GB" if cfg["ram"] else "",
         }
         r = 0
         for n, text in rows.items():
